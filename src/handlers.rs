@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -15,6 +15,11 @@ use crate::state::{AppState, CapturedRequest};
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 type SharedState = State<Arc<AppState>>;
+
+/// Serves the embedded single-page UI.
+pub async fn index() -> Html<&'static str> {
+    Html(include_str!("../static/index.html"))
+}
 
 /// Simple liveness probe.
 pub async fn healthz() -> &'static str {

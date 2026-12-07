@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Webhook Inspector</title>
+<style>
+  :root {
+    --bg: #0f1420;
+    --panel: #171d2b;
+    --panel-2: #1f2738;
+    --border: #2a3345;
+    --text: #e6ebf2;
+    --muted: #8a97ab;
+    --accent: #4f8cff;
+    --green: #39d98a;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  header h1 { font-size: 18px; margin: 0; }
+  header .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  header .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  header .status { color: var(--muted); font-size: 13px; }
+  .layout { flex: 1; display: grid; grid-template-columns: 240px 320px 1fr; min-height: 0; }
+  .col { border-right: 1px solid var(--border); overflow-y: auto; min-height: 0; }
+  .col h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 14px 16px 8px; margin: 0; }
+  button {
+    font: inherit; cursor: pointer; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text); border-radius: 8px; padding: 8px 12px;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:hover { filter: brightness(1.1); }
+  .pad { padding: 12px 16px; }
+  .item {
+    padding: 10px 16px; border-bottom: 1px solid var(--border); cursor: pointer;
+  }
+  .item:hover { background: var(--panel); }
+  .item.active { background: var(--panel-2); border-left: 3px solid var(--accent); }
+  .item .token { font-family: var(--mono); font-size: 12px; color: var(--text); word-break: break-all; }
+  .item .meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .method {
+    display: inline-block; font-family: var(--mono); font-size: 11px; font-weight: 700;
+    padding: 2px 6px; border-radius: 5px; background: var(--panel-2); color: var(--accent);
+  }
+  .method.POST, .method.PUT, .method.PATCH { color: var(--green); }
+  .method.DELETE { color: #ff6b6b; }
+  .hookbar { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  .hookbar code { font-family: var(--mono); font-size: 12px; color: var(--accent); word-break: break-all; }
+  .detail { padding: 18px 22px; overflow-y: auto; }
+  .detail h3 { margin: 0 0 4px; font-size: 15px; }
+  .detail .sub { color: var(--muted); font-size: 12px; margin-bottom: 18px; font-family: var(--mono); word-break: break-all; }
+  .section-title { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 20px 0 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 4px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  td.k { color: var(--muted); font-family: var(--mono); white-space: nowrap; width: 1%; }
+  td.v { font-family: var(--mono); word-break: break-all; }
+  pre {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px; overflow-x: auto; font-family: var(--mono); font-size: 12px; margin: 0;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .replay { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border); }
+  .replay input {
+    font: inherit; background: var(--panel); border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; padding: 8px 10px; width: 360px; max-width: 100%; font-family: var(--mono); font-size: 12px;
+  }
+  .empty { color: var(--muted); padding: 40px 22px; text-align: center; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Webhook Inspector</h1>
+    <span class="dot" id="live-dot"></span>
+    <span class="status" id="status">Select or create an inbox</span>
+  </header>
+
+  <div class="layout">
+    <!-- Inboxes -->
+    <div class="col">
+      <h2>Inboxes</h2>
+      <div class="pad"><button class="primary" id="create-btn">+ New inbox</button></div>
+      <div id="inbox-list"></div>
+    </div>
+
+    <!-- Requests -->
+    <div class="col">
+      <h2>Requests</h2>
+      <div class="hookbar" id="hookbar" style="display:none">
+        <div class="section-title" style="margin:0 0 6px">Send webhooks to</div>
+        <code id="hook-url"></code>
+      </div>
+      <div id="request-list"></div>
+    </div>
+
+    <!-- Detail -->
+    <div class="col detail" id="detail">
+      <div class="empty">No request selected.</div>
+    </div>
+  </div>
+
+<script>
+const state = { inbox: null, requests: [], selected: null, ws: null };
+
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids) el.append(kid);
+  return el;
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.status);
+  return res.status === 204 ? null : res.json();
+}
+
+function fmtTime(ms) {
+  return new Date(ms).toLocaleTimeString([], { hour12: false }) +
+    "." + String(ms % 1000).padStart(3, "0");
+}
+
+async function loadInboxes() {
+  const inboxes = await api("/api/inboxes");
+  const list = document.getElementById("inbox-list");
+  list.innerHTML = "";
+  if (!inboxes.length) {
+    list.append(h("div", { class: "empty", text: "No inboxes yet." }));
+    return;
+  }
+  for (const ib of inboxes) {
+    const item = h("div", { class: "item" + (ib.token === state.inbox ? " active" : "") },
+      h("div", { class: "token", text: ib.token.slice(0, 20) + "…" }),
+      h("div", { class: "meta", text: ib.count + " request" + (ib.count === 1 ? "" : "s") }),
+    );
+    item.onclick = () => selectInbox(ib.token);
+    list.append(item);
+  }
+}
+
+async function createInbox() {
+  const res = await api("/api/inboxes", { method: "POST" });
+  await loadInboxes();
+  selectInbox(res.token);
+}
+
+async function selectInbox(token) {
+  state.inbox = token;
+  state.selected = null;
+  document.getElementById("hookbar").style.display = "block";
+  document.getElementById("hook-url").textContent = location.origin + "/hook/" + token;
+  document.getElementById("status").textContent = "Inbox " + token.slice(0, 8) + "…";
+  document.getElementById("detail").innerHTML = '<div class="empty">No request selected.</div>';
+  await loadInboxes();
+  state.requests = await api(`/api/inboxes/${token}/requests`);
+  renderRequests();
+  openSocket(token);
+}
+
+function renderRequests() {
+  const list = document.getElementById("request-list");
+  list.innerHTML = "";
+  if (!state.requests.length) {
+    list.append(h("div", { class: "empty", text: "Waiting for requests…" }));
+    return;
+  }
+  for (const r of state.requests) {
+    const item = h("div", { class: "item" + (r.id === state.selected ? " active" : "") },
+      h("div", { class: "row" },
+        h("span", { class: "method " + r.method, text: r.method }),
+        h("span", { class: "meta", text: fmtTime(r.received_at_ms) }),
+      ),
+      h("div", { class: "meta", text: r.query ? "?" + r.query : r.path }),
+    );
+    item.onclick = () => showDetail(r.id);
+    list.append(item);
+  }
+}
+
+function showDetail(id) {
+  state.selected = id;
+  renderRequests();
+  const r = state.requests.find((x) => x.id === id);
+  if (!r) return;
+  const detail = document.getElementById("detail");
+  detail.innerHTML = "";
+
+  detail.append(
+    h("div", { class: "row" },
+      h("span", { class: "method " + r.method, text: r.method }),
+      h("h3", { text: r.path }),
+    ),
+    h("div", { class: "sub", text: (r.query ? "?" + r.query + "  •  " : "") + new Date(r.received_at_ms).toISOString() }),
+  );
+
+  detail.append(h("div", { class: "section-title", text: "Headers" }));
+  const htable = h("table");
+  for (const [k, v] of r.headers) {
+    htable.append(h("tr", {}, h("td", { class: "k", text: k }), h("td", { class: "v", text: v })));
+  }
+  detail.append(htable);
+
+  detail.append(h("div", { class: "section-title", text: "Body" }));
+  let bodyText = r.body || "(empty)";
+  try { bodyText = JSON.stringify(JSON.parse(r.body), null, 2); } catch (_) {}
+  detail.append(h("pre", { text: bodyText }));
+
+  // Replay
+  const replay = h("div", { class: "replay" });
+  replay.append(h("div", { class: "section-title", text: "Replay / forward" }));
+  const input = h("input", { type: "text", placeholder: "https://example.com/endpoint" });
+  const btn = h("button", { class: "primary", text: "Replay" });
+  const out = h("pre", { text: "", style: "margin-top:12px; display:none" });
+  btn.onclick = async () => {
+    if (!input.value) return;
+    btn.disabled = true; btn.textContent = "Replaying…";
+    try {
+      const res = await api(`/api/inboxes/${state.inbox}/requests/${id}/replay`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ target_url: input.value }),
+      });
+      out.style.display = "block";
+      out.textContent = "HTTP " + res.status + "\n\n" + (res.body || "(empty response)");
+    } catch (e) {
+      out.style.display = "block";
+      out.textContent = "Error: " + e.message;
+    } finally {
+      btn.disabled = false; btn.textContent = "Replay";
+    }
+  };
+  replay.append(h("div", { class: "row" }, input, btn), out);
+  detail.append(replay);
+}
+
+function openSocket(token) {
+  if (state.ws) { state.ws.onclose = null; state.ws.close(); }
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/api/inboxes/${token}/ws`);
+  state.ws = ws;
+  const dot = document.getElementById("live-dot");
+  ws.onopen = () => { dot.classList.add("live"); document.getElementById("status").textContent = "Live • " + token.slice(0, 8) + "…"; };
+  ws.onclose = () => dot.classList.remove("live");
+  ws.onmessage = (ev) => {
+    const req = JSON.parse(ev.data);
+    state.requests.unshift(req);
+    renderRequests();
+    loadInboxes();
+  };
+}
+
+document.getElementById("create-btn").onclick = createInbox;
+loadInboxes();
+</script>
+</body>
+</html>

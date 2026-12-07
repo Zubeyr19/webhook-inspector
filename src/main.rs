@@ -52,6 +52,7 @@ async fn main() {
 /// Builds the application router. Kept separate so it can be exercised in tests.
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
+        .route("/", get(handlers::index))
         .route("/healthz", get(handlers::healthz))
         .route(
             "/api/inboxes",
