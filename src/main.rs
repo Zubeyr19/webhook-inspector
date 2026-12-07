@@ -1,10 +1,12 @@
 mod state;
+mod handlers;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::routing::get;
+use axum::routing::{any, get, post};
 use axum::Router;
+use tower_http::cors::CorsLayer;
 
 use crate::state::AppState;
 
@@ -50,13 +52,19 @@ async fn main() {
 /// Builds the application router. Kept separate so it can be exercised in tests.
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
-        .route("/healthz", get(healthz))
+        .route("/healthz", get(handlers::healthz))
+        .route(
+            "/api/inboxes",
+            post(handlers::create_inbox).get(handlers::list_inboxes),
+        )
+        .route("/api/inboxes/:token/requests", get(handlers::list_requests))
+        .route(
+            "/api/inboxes/:token/requests/:id",
+            get(handlers::get_request),
+        )
+        .route("/hook/:token", any(handlers::capture))
+        .layer(CorsLayer::permissive())
         .with_state(state)
-}
-
-/// Simple liveness probe.
-async fn healthz() -> &'static str {
-    "ok"
 }
 
 async fn shutdown_signal() {
