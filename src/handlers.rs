@@ -1,10 +1,12 @@
 use std::sync::Arc;
 
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
+use tokio::sync::broadcast;
 
 use crate::state::{AppState, CapturedRequest};
 
@@ -84,6 +86,46 @@ pub async fn capture(
         (StatusCode::OK, Json(json!({ "ok": true, "id": id }))).into_response()
     } else {
         not_found("inbox not found")
+    }
+}
+
+/// Upgrades the connection to a WebSocket that streams new captures live.
+pub async fn ws_upgrade(
+    State(state): SharedState,
+    Path(token): Path<String>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    match state.subscriber(&token) {
+        Some(rx) => ws.on_upgrade(move |socket| handle_socket(socket, rx)),
+        None => not_found("inbox not found"),
+    }
+}
+
+async fn handle_socket(mut socket: WebSocket, mut rx: broadcast::Receiver<CapturedRequest>) {
+    loop {
+        tokio::select! {
+            incoming = socket.recv() => {
+                // Any error or a close frame from the client ends the stream.
+                match incoming {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
+            event = rx.recv() => {
+                match event {
+                    Ok(req) => {
+                        if let Ok(text) = serde_json::to_string(&req) {
+                            if socket.send(Message::Text(text)).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }
     }
 }
 

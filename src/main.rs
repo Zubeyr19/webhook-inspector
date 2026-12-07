@@ -62,6 +62,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/inboxes/:token/requests/:id",
             get(handlers::get_request),
         )
+        .route("/api/inboxes/:token/ws", get(handlers::ws_upgrade))
         .route("/hook/:token", any(handlers::capture))
         .layer(CorsLayer::permissive())
         .with_state(state)
